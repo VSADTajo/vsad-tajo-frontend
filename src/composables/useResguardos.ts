@@ -33,13 +33,12 @@ export function useResguardos(
       .sort((a, b) => a.time - b.time)
 
     const results = entries.flatMap((entry, index) => {
-      const numericValue = Number(entry.value)
-      if (!Number.isFinite(numericValue)) return []
-      const startIso = new Date(`${entry.date}T00:00:00`).toISOString()
-      const endIso = new Date(`${entry.date}T23:59:59`).toISOString()
+      if (entry.value === null || !Number.isFinite(entry.value)) return []
+      const startIso = new Date(entry.time).toISOString()
+      const endIso = new Date(`${entry.date}T23:59:59.999`).toISOString()
       return [
-        { id: index * 2 + 1, date: startIso, value: numericValue, flag: 0 },
-        { id: index * 2 + 2, date: endIso, value: numericValue, flag: 0 },
+        { id: index * 2 + 1, date: startIso, value: entry.value, flag: 0 },
+        { id: index * 2 + 2, date: endIso, value: entry.value, flag: 0 },
       ]
     })
 
@@ -78,12 +77,13 @@ export function useResguardos(
   watch(
     [isEmbalse, normalizedStationCode],
     async ([isEmbalseStation, stationCode]) => {
+      const requestId = ++resguardosRequestId
       resguardosApiData.value = undefined
+      editedResguardoPrediction.value = undefined
+      editedMinimoPrediction.value = undefined
+      loadingResguardos.value = Boolean(isEmbalseStation && stationCode)
 
       if (!isEmbalseStation || !stationCode) return
-
-      const requestId = ++resguardosRequestId
-      loadingResguardos.value = true
 
       try {
         const response = await getResguardosByStationService(stationCode)

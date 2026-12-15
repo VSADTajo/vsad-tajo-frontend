@@ -124,7 +124,7 @@
                       :is-embalse="true"
                       :volume-only="true"
                       :height="550"
-                      :loading="loadingCaudales || loadingSimulationVolume"
+                      :loading="loadingCaudales || loadingSimulationVolume || loadingResguardos"
                       :thresholds="chartThresholds"
                       :focus-threshold-request="thresholdFocusRequest"
                       @focus-threshold-complete="handleThresholdFocusComplete"

@@ -62,6 +62,7 @@
                 :is-embalse="isEmbalse"
                 :volume-only="selectedVariant === 'volumen'"
                 :height="470"
+                :loading="selectedVariant === 'volumen' && loadingResguardos"
                 :thresholds="chartThresholds"
                 :focus-threshold-request="thresholdFocusRequest"
                 @focus-threshold-complete="handleThresholdFocusComplete"
@@ -162,6 +163,7 @@
   import ContentSaihCaudalMatrix from './ContentSaih/ContentSaihCaudalMatrix.vue'
   import ContentSaihPredictionsLatest from './ContentSaih/ContentSaihPredictionsLatest.vue'
   import { getStationByCodeService } from '@/services/general'
+  import { useResguardos } from '@/composables/useResguardos'
 
   type ThresholdType = 'caudal' | 'volumen'
   type ThresholdLevel = 1 | 2 | 3
@@ -231,6 +233,10 @@
   // Caudal/Volumen switch, mirroring how the live app treats them as
   // distinct views rather than merging them into one series.
   const hasVolumen = computed(() => Object.keys(props.volumenPredictions ?? {}).length > 0)
+  const { effectiveResguardoPrediction, loadingResguardos } = useResguardos(
+    computed(() => props.stationCode?.trim().toUpperCase() ?? ''),
+    computed(() => Boolean(props.isEmbalse && hasVolumen.value))
+  )
   const hasCaudalData = computed(() => Object.keys(props.predictions ?? {}).length > 0)
   const selectedVariant = ref<'caudal' | 'volumen'>('caudal')
 
@@ -265,7 +271,10 @@
   const forecastEnsP90 = computed(() => activePredictions.value?.forecastEnsP90)
 
   const chartData = computed(() => ({
-    historical: historical.value,
+    historical: selectedVariant.value === 'caudal' ? historical.value : undefined,
+    historicalVolume: selectedVariant.value === 'volumen' ? historical.value : undefined,
+    resguardoVolume:
+      selectedVariant.value === 'volumen' ? effectiveResguardoPrediction.value : undefined,
     forecastHarmonie: forecastHarmonie.value,
     forecastEpsat: forecastEpsat.value,
     forecastEnsP10: forecastEnsP10.value,

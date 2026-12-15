@@ -253,7 +253,7 @@
                               :is-embalse="true"
                               :volume-only="true"
                               :height="470"
-                              :loading="loadingCaudales"
+                              :loading="loadingCaudales || loadingResguardos"
                               :thresholds="currentStationThresholds"
                               :focus-threshold-request="thresholdFocusRequest"
                               @focus-threshold-complete="handleThresholdFocusComplete"
@@ -318,7 +318,7 @@
                               :is-embalse="true"
                               :volume-only="true"
                               :height="470"
-                              :loading="loadingCaudales"
+                              :loading="loadingCaudales || loadingResguardos"
                               :thresholds="currentStationThresholds"
                               :focus-threshold-request="thresholdFocusRequest"
                               @focus-threshold-complete="handleThresholdFocusComplete"
@@ -472,6 +472,7 @@
   import PrecipAccumulatedTimeSeriesChart from '../charts/PrecipAccumulatedTimeSeriesChart.vue'
   import CombinedNamMikeChart from '../charts/CombinedNamMikeChart.vue'
   import { useCaudalPredictions } from '@/composables/useCaudalPredictions'
+  import { useResguardos } from '@/composables/useResguardos'
   import MapDetail from './MapDetail.vue'
   import ByAreaStationsTable from './ByAreaStationsTable.vue'
   import StationStickyHeader from './StationStickyHeader.vue'
@@ -783,8 +784,16 @@
     forecastEnsP75: caudalForecastEnsP75.value,
   }))
 
+  const { effectiveResguardoPrediction, loadingResguardos } = useResguardos(
+    computed(() => selectedStationCode.value ?? ''),
+    computed(
+      () => isEmbalseForChart.value && !isFileMode.value && selectedSeries.value === 'caudal'
+    )
+  )
+
   const volumenOnlyChartData = computed(() => ({
     historicalVolume: embalseVolumeHistorical.value,
+    resguardoVolume: effectiveResguardoPrediction.value,
     forecastHarmonie: namVolumeHarmonie.value,
     forecastEpsat: namVolumeEpsat.value,
     forecastEnsP10: namVolumeEnsP10.value,
@@ -795,6 +804,7 @@
 
   const mikeVolumenChartData = computed(() => ({
     historicalVolume: embalseVolumeHistorical.value,
+    resguardoVolume: effectiveResguardoPrediction.value,
     forecastHarmonie: mikeVolumeHarmonie.value,
     forecastEpsat: mikeVolumeEpsat.value,
     forecastEnsP25: mikeVolumeEnsP25.value,
