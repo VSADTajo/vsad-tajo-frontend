@@ -56,54 +56,80 @@
   )
 
   const EPS_MAX_FORECAST_DAYS = 6
+  const HOUR_MS = 60 * 60 * 1000
 
   const chartHeight = computed(() => props.height)
 
   type TsPoint = { x: number; y: number | null }
+  type RainPoint = TsPoint & { intervalStart: number }
+  type ChartSeries = { name: string; type: 'bar' | 'area'; data: TsPoint[] }
 
-  type ChartSeries = { name: string; type: string; data: TsPoint[]; yAxisIndex?: number }
-
-  function toHourlyPoints(prediction: StationPrediction | undefined): TsPoint[] {
+  function toRainPoints(
+    prediction: StationPrediction | undefined,
+    variableStep = false
+  ): RainPoint[] {
     if (!prediction?.results?.length) return []
 
-    return prediction.results
-
+    const points = prediction.results
       .map((r) => {
         const ts = new Date(r.date).getTime()
-
         if (!Number.isFinite(ts)) return null
 
-        const v = Number(r.value)
-
+        const v = r.value == null ? NaN : Number(r.value)
         return { x: ts, y: Number.isFinite(v) ? v : null }
       })
-
       .filter((p): p is TsPoint => p !== null)
-
       .sort((a, b) => a.x - b.x)
+
+    return points.map((point, index) => {
+      const previousTime = points[index - 1]?.x
+      const nextTime = points[index + 1]?.x ?? point.x + HOUR_MS
+      const intervalStart = variableStep
+        ? (previousTime ?? point.x - (nextTime - point.x))
+        : Math.max(point.x - HOUR_MS, previousTime ?? -Infinity)
+      return { ...point, intervalStart }
+    })
   }
 
-  function aggregateToDaily(points: TsPoint[]): TsPoint[] {
-    const byDay = new Map<string, number>()
+  function accumulateByDay(points: RainPoint[], forecastStart: number | null = null): TsPoint[] {
+    if (!points.some((point) => point.y !== null)) return []
 
-    for (const pt of points) {
-      if (pt.y === null || !Number.isFinite(pt.y)) continue
+    const accumulated: TsPoint[] = []
+    let activeDayEnd: number | undefined
+    let total = 0
 
-      const d = new Date(pt.x)
+    for (const { x, y, intervalStart } of points) {
+      const intervalDuration = x - intervalStart
+      let segmentStart = Math.max(intervalStart, forecastStart ?? intervalStart)
 
-      const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+      // Each value describes the interval ending at x. Prorate steps that cross midnight.
+      while (segmentStart < x) {
+        const dayStart = new Date(segmentStart).setHours(0, 0, 0, 0)
+        const dayEnd = new Date(segmentStart).setHours(24, 0, 0, 0)
+        const segmentEnd = Math.min(x, dayEnd)
 
-      byDay.set(key, (byDay.get(key) ?? 0) + (pt.y as number))
+        if (dayEnd !== activeDayEnd) {
+          if (activeDayEnd !== undefined && activeDayEnd < dayStart) {
+            // Close the previous day and leave a gap across days with no readings.
+            accumulated.push({ x: activeDayEnd, y: 0 }, { x: activeDayEnd, y: null })
+          }
+          // Both the previous total and the reset can land at midnight.
+          const resetTime = activeDayEnd === undefined ? segmentStart : dayStart
+          accumulated.push({ x: resetTime, y: y === null ? null : 0 })
+          activeDayEnd = dayEnd
+          total = 0
+        }
+
+        if (y !== null) total += y * ((segmentEnd - segmentStart) / intervalDuration)
+        accumulated.push({ x: segmentEnd, y: y === null ? null : total })
+        segmentStart = segmentEnd
+      }
     }
 
-    return Array.from(byDay.entries())
-
-      .sort(([a], [b]) => a.localeCompare(b))
-
-      .map(([key, sum]) => ({ x: new Date(`${key}T12:00:00`).getTime(), y: sum }))
+    return accumulated
   }
 
-  const observedPoints = computed(() => toHourlyPoints(props.precipitationsHistorical))
+  const observedPoints = computed(() => toRainPoints(props.precipitationsHistorical))
 
   const observedEndTs = computed((): number | null => {
     const pts = observedPoints.value.filter((p) => p.y !== null)
@@ -113,19 +139,18 @@
     return pts[pts.length - 1].x
   })
 
-  const harmoniePoints = computed((): TsPoint[] => {
+  const harmoniePoints = computed(() => {
     const endTs = observedEndTs.value
-
-    return toHourlyPoints(props.precipitationsForecastHarmonie).filter((p) => !endTs || p.x > endTs)
+    return toRainPoints(props.precipitationsForecastHarmonie).filter(
+      (p) => endTs === null || p.x > endTs
+    )
   })
 
-  const epsPoints = computed((): TsPoint[] => {
+  const epsPoints = computed(() => {
     const endTs = observedEndTs.value
-
-    const cutoff = endTs ? endTs + EPS_MAX_FORECAST_DAYS * 24 * 60 * 60 * 1000 : null
-
-    return toHourlyPoints(props.precipitationsForecastEpstat).filter(
-      (p) => (!endTs || p.x > endTs) && (!cutoff || p.x <= cutoff)
+    const cutoff = endTs === null ? null : endTs + EPS_MAX_FORECAST_DAYS * 24 * HOUR_MS
+    return toRainPoints(props.precipitationsForecastEpstat, true).filter(
+      (p) => (endTs === null || p.x > endTs) && (cutoff === null || p.x <= cutoff)
     )
   })
 
@@ -135,30 +160,30 @@
     if (observedPoints.value.length) {
       result.push({ name: 'Observado (horario)', type: 'bar', data: observedPoints.value })
 
-      const daily = aggregateToDaily(observedPoints.value)
+      const daily = accumulateByDay(observedPoints.value)
 
       if (daily.length) {
-        result.push({ name: 'Observado (diario)', type: 'area', data: daily, yAxisIndex: 1 })
+        result.push({ name: 'Observado (diario)', type: 'area', data: daily })
       }
     }
 
     if (harmoniePoints.value.length) {
       result.push({ name: 'Harmonie (horario)', type: 'bar', data: harmoniePoints.value })
 
-      const daily = aggregateToDaily(harmoniePoints.value)
+      const daily = accumulateByDay(harmoniePoints.value, observedEndTs.value)
 
       if (daily.length) {
-        result.push({ name: 'Harmonie (diario)', type: 'area', data: daily, yAxisIndex: 1 })
+        result.push({ name: 'Harmonie (diario)', type: 'area', data: daily })
       }
     }
 
     if (epsPoints.value.length) {
       result.push({ name: 'EPS Medio (horario)', type: 'bar', data: epsPoints.value })
 
-      const daily = aggregateToDaily(epsPoints.value)
+      const daily = accumulateByDay(epsPoints.value, observedEndTs.value)
 
       if (daily.length) {
-        result.push({ name: 'EPS Medio (diario)', type: 'area', data: daily, yAxisIndex: 1 })
+        result.push({ name: 'EPS Medio (diario)', type: 'area', data: daily })
       }
     }
 
@@ -226,7 +251,7 @@
     stroke: {
       width: dynamicStrokeWidth.value,
 
-      curve: 'smooth',
+      curve: 'stepline',
     },
 
     dataLabels: { enabled: false },
@@ -257,6 +282,7 @@
       {
         min: 0,
 
+        seriesName: series.value.filter((s) => s.type === 'bar').map((s) => s.name),
         title: { text: 'mm/hora' },
 
         labels: { formatter: (v: number) => Number(v).toFixed(1) },
@@ -267,6 +293,8 @@
 
         min: 0,
 
+        seriesName: series.value.filter((s) => s.type === 'area').map((s) => s.name),
+        show: series.value.some((s) => s.type === 'area'),
         title: { text: 'mm/día' },
 
         labels: { formatter: (v: number) => Number(v).toFixed(1) },
