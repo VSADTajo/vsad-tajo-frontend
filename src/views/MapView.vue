@@ -37,6 +37,11 @@
           </template>
         </v-tooltip>
       </div>
+      <div
+        v-if="isSimulationsRoute"
+        id="simulation-operation-layer"
+        class="simulation-operation-layer"
+      />
     </div>
 
     <MapSimulationsHistorySidebar
@@ -215,5 +220,16 @@
     flex-direction: column;
     align-items: center;
     gap: 8px;
+  }
+
+  .simulation-operation-layer {
+    position: absolute;
+    inset: 0;
+    z-index: 1500;
+    display: grid;
+    grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+    place-items: center;
+    padding: 16px;
+    pointer-events: none;
   }
 </style>

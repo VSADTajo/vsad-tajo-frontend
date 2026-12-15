@@ -40,38 +40,68 @@
       </v-row>
     </div>
 
-    <div class="simulations-body mt-4">
-      <v-row class="mt-1">
-        <v-col cols="12">
-          <p class="pl-4 font-weight-medium">Embalses</p>
-        </v-col>
-        <v-col cols="12" class="pt-0 pb-0">
-          <SimulationsEmbalseList
-            :embalses="embalses"
-            :filter="searchText"
-            :loading="loading"
-            :selected-code="selectedCode ?? undefined"
-            class="simulations-list"
-            @select="selectedCode = $event ?? null"
-            @open="openDetail"
-            @fly-to="flyToEmbalse"
+    <div class="simulations-body">
+      <p class="px-4 py-2 font-weight-medium">Embalses</p>
+      <SimulationsEmbalseList
+        :embalses="embalses"
+        :loading="loading"
+        :selected-code="selectedCode ?? undefined"
+        class="simulations-list"
+        @select="selectEmbalse"
+        @open="openDetail"
+        @fly-to="flyToEmbalse"
+      />
+      <v-btn
+        v-if="operations.length"
+        v-show="!operationWindowOpen"
+        class="mx-3 my-2"
+        color="primary"
+        variant="tonal"
+        @click="openOperationWindow"
+      >
+        Operaciones ({{ operations.length }})
+      </v-btn>
+    </div>
+
+    <Teleport defer to="#simulation-operation-layer">
+      <section
+        v-if="operationWindowOpen && (selectedEmbalse || operations.length)"
+        ref="operationWindow"
+        class="operation-window bg-surface rounded-lg elevation-8"
+        role="dialog"
+        aria-labelledby="simulation-operation-title"
+        tabindex="-1"
+        @keydown.esc.stop="closeOperationWindow"
+      >
+        <header class="operation-window-header">
+          <h2 id="simulation-operation-title" class="text-h6">
+            {{
+              selectedEmbalse
+                ? editingOperation
+                  ? 'Editar Operación'
+                  : 'Nueva Operación'
+                : 'Nueva Simulación'
+            }}
+          </h2>
+          <v-btn
+            icon="mdi-close"
+            variant="text"
+            density="comfortable"
+            aria-label="Cerrar ventana de operaciones"
+            @click="closeOperationWindow"
           />
-        </v-col>
-        <template v-if="selectedEmbalse">
-          <v-col cols="12">
-            <p class="pl-4 font-weight-medium">Nueva Operación</p>
-          </v-col>
-          <v-col cols="12" class="pt-0">
+        </header>
+        <div class="operation-window-body">
+          <div v-if="selectedEmbalse" class="operation-window-column">
             <SimulationsSimulateForm
+              :key="selectedEmbalse.stationCode"
               :embalse="selectedEmbalse"
               :initial-value="editingOperation"
               @simulate="onSimulate"
             />
-          </v-col>
-          <v-col cols="12">
-            <p class="pl-4 font-weight-medium">Nueva Simulación</p>
-          </v-col>
-          <v-col cols="12" class="pt-2 pb-4">
+          </div>
+          <div class="operation-window-column">
+            <h3 v-if="selectedEmbalse" class="text-subtitle-1 mb-2">Nueva Simulación</h3>
             <SimulationsOperationsList
               :operations="operations"
               :loading="isCreating"
@@ -81,15 +111,15 @@
               @create-simulation="onCreateSimulation"
               @update:description="simulationDescription = $event"
             />
-          </v-col>
-        </template>
-      </v-row>
-    </div>
+          </div>
+        </div>
+      </section>
+    </Teleport>
   </div>
 </template>
 
 <script lang="ts" setup>
-  import { onMounted, onUnmounted, ref, computed, watch } from 'vue'
+  import { nextTick, onMounted, onUnmounted, ref, computed, watch } from 'vue'
   import { useRoute, useRouter } from 'vue-router'
   import { useDisplay } from 'vuetify'
   import { getEmbalseStationsService, type StationByCodeResponse } from '@/services/general'
@@ -116,10 +146,12 @@
   const snackbar = ref({ visible: false, message: '', color: 'success', icon: '' })
   const embalses = ref<StationByCodeResponse[]>([])
   const selectedCode = ref<string | null>(null)
-  const searchText = ref('')
+  const operationWindowOpen = ref(false)
+  const operationWindow = ref<HTMLElement | null>(null)
   const operations = ref<SimulationOperation[]>([])
   const editingIndex = ref<number | null>(null)
   const simulationDescription = ref('')
+  let windowOpener: HTMLElement | null = null
 
   const selectedEmbalse = computed(
     () => embalses.value.find((e) => e.stationCode === selectedCode.value) ?? null
@@ -128,6 +160,36 @@
   const editingOperation = computed(() =>
     editingIndex.value != null ? (operations.value[editingIndex.value] ?? null) : null
   )
+
+  watch(operationWindow, (window) => window?.focus({ preventScroll: true }), { flush: 'post' })
+
+  function openOperationWindow() {
+    if (operationWindowOpen.value) return
+    const activeElement = document.activeElement
+    windowOpener = activeElement instanceof HTMLElement ? activeElement : null
+    operationWindowOpen.value = true
+  }
+
+  function closeOperationWindow() {
+    const hadFocus = operationWindow.value?.contains(document.activeElement)
+    const opener = windowOpener
+    operationWindowOpen.value = false
+    selectedCode.value = null
+    editingIndex.value = null
+    windowOpener = null
+    if (hadFocus && opener) void nextTick(() => opener.focus({ preventScroll: true }))
+  }
+
+  function selectEmbalse(code: string | null) {
+    if (code === null) {
+      closeOperationWindow()
+      return
+    }
+
+    selectedCode.value = code
+    editingIndex.value = null
+    openOperationWindow()
+  }
 
   function onSimulate(op: SimulationOperation) {
     if (editingIndex.value != null) {
@@ -139,6 +201,9 @@
   }
 
   function onEditOperation(i: number) {
+    const operation = operations.value[i]
+    if (!operation) return
+    selectEmbalse(operation.stationCode)
     editingIndex.value = i
   }
 
@@ -149,6 +214,7 @@
     } else if (editingIndex.value != null && editingIndex.value > i) {
       editingIndex.value--
     }
+    if (!operations.value.length && !selectedEmbalse.value) closeOperationWindow()
   }
 
   async function onCreateSimulation() {
@@ -165,9 +231,8 @@
         })),
       })
       operations.value = []
-      editingIndex.value = null
       simulationDescription.value = ''
-      selectedCode.value = null
+      closeOperationWindow()
       simulationsStore.notifySimulationCreated()
       snackbar.value = {
         visible: true,
@@ -191,7 +256,7 @@
     () => simulationsStore.mapClickedStationCode,
     (code) => {
       if (code === null) return
-      selectedCode.value = selectedCode.value === code ? null : code
+      selectEmbalse(selectedCode.value === code ? null : code)
       simulationsStore.consumeMapStationClick()
     }
   )
@@ -200,7 +265,7 @@
     () => simulationsStore.isSimulationActive,
     (active) => {
       if (active) {
-        selectedCode.value = null
+        closeOperationWindow()
         layersStore.applySimulationsWithAforoPreset()
       } else {
         layersStore.applySimulationsPreset()
@@ -244,18 +309,52 @@
     height: 100%;
     display: flex;
     flex-direction: column;
+    overflow: hidden;
   }
 
   .simulations-body {
-    flex-grow: 0;
-    height: 100%;
-    overflow-x: hidden;
-    overflow-y: auto;
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+    padding-top: 16px;
   }
 
   .simulations-list {
     flex: 1 1 0;
     min-height: 0;
-    padding-bottom: 24px;
+  }
+
+  .operation-window {
+    display: flex;
+    flex-direction: column;
+    width: min(100%, 50rem);
+    max-height: 100%;
+    min-height: 0;
+    pointer-events: auto;
+  }
+
+  .operation-window-header {
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 10px 16px;
+    border-bottom: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
+  }
+
+  .operation-window-body {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
+    align-items: start;
+    gap: 16px;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 16px;
+  }
+
+  .operation-window-column {
+    min-width: 0;
   }
 </style>
