@@ -104,6 +104,8 @@
   const chartHeight = computed(() => props.height)
   const chartId = `forecast-chart-${getCurrentInstance()?.uid ?? 'default'}`
   const thresholdTransitionLoading = ref(false)
+  const RESERVE_SERIES_NAME = 'Resguardo'
+  const MINIMUM_VOLUME_SERIES_NAME = 'Volumen mínimo'
 
   const emit = defineEmits<{
     (event: 'focus-threshold-complete'): void
@@ -250,13 +252,32 @@
     return props.isEmbalse ? 'Entrada Predicción Det. Harmonie' : 'Predicción Det. Harmonie'
   })
 
-  const resguardoVolumeData = computed(() => {
-    return normalizePredictionResults(props.data.resguardoVolume)
-  })
+  type VolumeLimitPeriod = { start: number; end: number; value: number }
 
-  const minimumVolumeData = computed(() => {
-    return normalizePredictionResults(props.data.minimumVolume)
-  })
+  function toVolumeLimitPeriods(prediction?: StationPrediction): VolumeLimitPeriod[] {
+    const points = prediction?.results ?? []
+    const periods: VolumeLimitPeriod[] = []
+
+    // The source supplies a start and an end for each validity period.
+    for (let index = 0; index + 1 < points.length; index += 2) {
+      const start = Date.parse(points[index].date)
+      const end = Date.parse(points[index + 1].date)
+      const value = points[index].value
+      if (
+        Number.isFinite(start) &&
+        Number.isFinite(end) &&
+        start <= end &&
+        Number.isFinite(value)
+      ) {
+        periods.push({ start, end, value })
+      }
+    }
+
+    return periods.sort((a, b) => b.start - a.start)
+  }
+
+  const reservePeriods = computed(() => toVolumeLimitPeriods(props.data.resguardoVolume))
+  const minimumVolumePeriods = computed(() => toVolumeLimitPeriods(props.data.minimumVolume))
 
   const HarmonieData = computed(() => {
     return clampToForecastStart(normalizePredictionResults(props.data.forecastHarmonie))
@@ -306,8 +327,12 @@
     // Fallback for volume-only view: if there are no dates from regular series,
     // use volume boundary series so resguardo/minimo lines can render.
     if (dateSet.size === 0) {
-      resguardoVolumeData.value?.forEach((d) => dateSet.add(d.date))
-      minimumVolumeData.value?.forEach((d) => dateSet.add(d.date))
+      const periods = [...reservePeriods.value, ...minimumVolumePeriods.value]
+      const latestEnd = Math.max(...periods.map((period) => period.end))
+      return [...new Set(periods.flatMap(({ start, end }) => [start, end, end + 1]))]
+        .filter((timestamp) => timestamp <= latestEnd)
+        .sort((a, b) => a - b)
+        .map((timestamp) => new Date(timestamp).toISOString())
     }
 
     const sorted = Array.from(dateSet).sort()
@@ -404,7 +429,26 @@
 
   function isVolumeSeriesName(name?: string): boolean {
     if (props.volumeOnly) return true
-    return name === 'Volumen observado' || name === 'Resguardo volumen' || name === 'Volumen minimo'
+    return name === 'Volumen observado' || isVolumeLimitSeries(name)
+  }
+
+  function isVolumeLimitSeries(name?: string): boolean {
+    return name === RESERVE_SERIES_NAME || name === MINIMUM_VOLUME_SERIES_NAME
+  }
+
+  function volumeLimitSeries(
+    name: string,
+    periods: VolumeLimitPeriod[]
+  ): ApexSeriesItem | undefined {
+    if (!periods.length) return undefined
+
+    const data = allDates.value.map((date, index) => {
+      const timestamp = Date.parse(date)
+      const period = periods.find(({ start, end }) => timestamp >= start && timestamp <= end)
+      return { x: xLabels.value[index], y: period?.value ?? null }
+    })
+
+    if (data.some((point) => point.y !== null)) return { name, type: 'line', yAxisIndex: 1, data }
   }
 
   // Series para el gráfico
@@ -463,79 +507,11 @@
       }
     }
 
-    if (resguardoVolumeData.value && allDates.value.length) {
-      const ranges = resguardoVolumeData.value
-        .filter((point) => point.value != null)
-        .sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime())
+    const reserve = volumeLimitSeries(RESERVE_SERIES_NAME, reservePeriods.value)
+    if (reserve) result.push(reserve)
 
-      if (ranges.length >= 2) {
-        const values = allDates.value.map((date) => {
-          const dateMs = new Date(date).getTime()
-
-          for (let i = 0; i < ranges.length - 1; i++) {
-            const start = ranges[i]
-            const end = ranges[i + 1]
-            const startMs = new Date(start.date).getTime()
-            const endMs = new Date(end.date).getTime()
-
-            if (dateMs >= startMs && dateMs <= endMs) {
-              return start.value
-            }
-          }
-
-          return null
-        })
-
-        if (hasFiniteValue(values)) {
-          result.push({
-            name: 'Resguardo volumen',
-            type: 'line',
-            yAxisIndex: 1,
-            data: allDates.value.map((date, i) => ({
-              x: labels[i],
-              y: values[i],
-            })),
-          })
-        }
-      }
-    }
-
-    if (minimumVolumeData.value && allDates.value.length) {
-      const ranges = minimumVolumeData.value
-        .filter((point) => point.value != null)
-        .sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime())
-
-      if (ranges.length >= 2) {
-        const values = allDates.value.map((date) => {
-          const dateMs = new Date(date).getTime()
-
-          for (let i = 0; i < ranges.length - 1; i++) {
-            const start = ranges[i]
-            const end = ranges[i + 1]
-            const startMs = new Date(start.date).getTime()
-            const endMs = new Date(end.date).getTime()
-
-            if (dateMs >= startMs && dateMs <= endMs) {
-              return start.value
-            }
-          }
-
-          return null
-        })
-
-        if (hasFiniteValue(values)) {
-          result.push({
-            name: 'Volumen minimo',
-            type: 'line',
-            yAxisIndex: 1,
-            data: allDates.value.map((date, i) => ({
-              x: labels[i],
-              y: values[i],
-            })),
-          })
-        }
-      }
-    }
+    const minimum = volumeLimitSeries(MINIMUM_VOLUME_SERIES_NAME, minimumVolumePeriods.value)
+    if (minimum) result.push(minimum)
 
     // Harmonie
     if (HarmonieData.value) {
@@ -628,6 +604,13 @@
   })
 
   const hasRenderableSeries = computed(() => series.value.length > 0)
+  const showMissingReserve = computed(
+    () =>
+      props.isEmbalse &&
+      props.volumeOnly &&
+      !props.loading &&
+      !series.value.some((serie) => serie.name === RESERVE_SERIES_NAME)
+  )
 
   const hasCaudalSeries = computed(() =>
     series.value.some((serie) => !isVolumeSeriesName(serie.name))
@@ -649,8 +632,8 @@
     if (names.has('Observado entrada')) colors.push('#2E7D32') // Verde
     if (names.has('Observado salida')) colors.push('#00897B') // Verde azulado
     if (names.has('Volumen observado')) colors.push('#8E24AA') // Morado
-    if (names.has('Resguardo volumen')) colors.push('#5E35B1') // Indigo
-    if (names.has('Volumen minimo')) colors.push('#26A69A') // Verde agua
+    if (names.has(RESERVE_SERIES_NAME)) colors.push('#B44730')
+    if (names.has(MINIMUM_VOLUME_SERIES_NAME)) colors.push('#26A69A') // Verde agua
     if (names.has(predictionHarmonieSeriesName.value)) colors.push('#1565C0') // Azul
     if (names.has('Predicción Prob. EPS')) colors.push('#FF9800') // Amarillo
     if (names.has('Percentiles P10-P90')) colors.push('#D3D3D3') // Gris claro
@@ -666,8 +649,8 @@
     if (names.has('Observado entrada')) opacity.push(1)
     if (names.has('Observado salida')) opacity.push(1)
     if (names.has('Volumen observado')) opacity.push(1)
-    if (names.has('Resguardo volumen')) opacity.push(0.2)
-    if (names.has('Volumen minimo')) opacity.push(0.2)
+    if (names.has(RESERVE_SERIES_NAME)) opacity.push(0.2)
+    if (names.has(MINIMUM_VOLUME_SERIES_NAME)) opacity.push(0.2)
     if (names.has(predictionHarmonieSeriesName.value)) opacity.push(1)
     if (names.has('Predicción Prob. EPS')) opacity.push(1)
     if (names.has('Percentiles P10-P90')) opacity.push(0.35)
@@ -677,24 +660,15 @@
   })
 
   // Ancho de trazo por serie
-  const dynamicStrokeWidth = computed(() => {
-    const names = new Set(series.value.map((serie) => serie.name))
-    const widths: number[] = []
-    if (names.has('Observado')) widths.push(2)
-    if (names.has('Observado entrada')) widths.push(2)
-    if (names.has('Observado salida')) widths.push(2)
-    if (names.has('Volumen observado')) widths.push(2)
-    if (names.has('Resguardo volumen')) widths.push(2)
-    if (names.has('Volumen minimo')) widths.push(2)
-    if (names.has('Predicción Det. Harmonie')) widths.push(2)
-    if (names.has('Predicción Prob. EPS')) widths.push(2)
-    if (names.has('Percentiles P10-P90')) widths.push(1)
-    if (names.has('Percentiles P25-P75')) widths.push(1)
-    return widths
-  })
+  const dynamicStrokeWidth = computed(() =>
+    series.value.map((serie) => (serie.type === 'rangeArea' ? 1 : 2))
+  )
 
   const dynamicStrokeCurve = computed(() =>
-    series.value.map((serie) => (serie.type === 'bar' ? 'straight' : 'smooth'))
+    series.value.map((serie) => {
+      if (isVolumeLimitSeries(serie.name)) return 'stepline'
+      return serie.type === 'bar' ? 'straight' : 'smooth'
+    })
   )
 
   const hasVolumeSeries = computed(() =>
@@ -841,8 +815,13 @@
     },
     stroke: {
       curve: dynamicStrokeCurve.value,
+      dashArray: series.value.map((serie) => (isVolumeLimitSeries(serie.name) ? 5 : 0)),
       lineCap: 'round',
       width: dynamicStrokeWidth.value,
+    },
+    subtitle: {
+      text: showMissingReserve.value ? 'Resguardo no disponible para las fechas del gráfico' : '',
+      align: 'center',
     },
     legend: {
       position: 'bottom' as const,

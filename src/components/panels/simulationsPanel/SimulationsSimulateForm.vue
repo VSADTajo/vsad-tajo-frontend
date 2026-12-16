@@ -1,5 +1,5 @@
 ﻿<template>
-  <v-card variant="outlined" class="mx-3 bg-surface">
+  <v-card variant="outlined" class="bg-surface">
     <v-card-item class="pb-2 d-flex">
       <v-card-title class="text-body-2 font-weight-medium">{{ embalse.name }}</v-card-title>
       <v-card-subtitle class="text-caption">{{ embalse.stationCode }}</v-card-subtitle>
@@ -103,29 +103,31 @@
   const fechaInicio = ref<Date | null>(defaultStart)
   const fechaFin = ref<Date | null>(null)
   const loadingDefault = ref(false)
+  let defaultRequestId = 0
 
   const isEditing = computed(() => props.initialValue != null)
 
   async function fetchDefaultCaudal(stationCode: string) {
-    if (isEditing.value) return
+    const requestId = ++defaultRequestId
     loadingDefault.value = true
     try {
       const prediction = await getPredictionsService(stationCode, 'FICT95.historical')
-      if (prediction?.results?.length && !isEditing.value) {
-        caudalSalida.value = prediction.results[prediction.results.length - 1].value
+      const results = prediction?.results
+      const lastResult = results?.length ? results[results.length - 1] : undefined
+      if (
+        requestId === defaultRequestId &&
+        !isEditing.value &&
+        caudalSalida.value == null &&
+        lastResult
+      ) {
+        caudalSalida.value = lastResult.value
       }
     } catch {
       // leave as null if fetch fails
     } finally {
-      loadingDefault.value = false
+      if (requestId === defaultRequestId) loadingDefault.value = false
     }
   }
-
-  watch(
-    () => props.embalse,
-    (embalse) => fetchDefaultCaudal(embalse.stationCode),
-    { immediate: true }
-  )
 
   const isFormValid = computed(
     () => fechaInicio.value != null && fechaFin.value != null && caudalSalida.value != null
@@ -139,14 +141,20 @@
   })
 
   watch(
-    () => props.initialValue,
-    (val) => {
-      if (val) {
-        caudalSalida.value = val.caudalSalida
-        fechaInicio.value = new Date(val.fechaInicio)
-        fechaFin.value = new Date(val.fechaFin)
+    [() => props.embalse.stationCode, () => props.initialValue],
+    ([, operation]) => {
+      if (!operation) {
+        resetForm()
+        return
       }
-    }
+
+      defaultRequestId++
+      loadingDefault.value = false
+      caudalSalida.value = operation.caudalSalida
+      fechaInicio.value = new Date(operation.fechaInicio)
+      fechaFin.value = new Date(operation.fechaFin)
+    },
+    { immediate: true }
   )
 
   watch(fechaInicio, (val) => {
@@ -175,6 +183,7 @@
   function onSubmit() {
     if (!isFormValid.value || !fechaInicio.value || !fechaFin.value || caudalSalida.value == null)
       return
+    const wasEditing = isEditing.value
     emit('simulate', {
       caudalSalida: caudalSalida.value,
       fechaInicio: fechaInicio.value,
@@ -182,7 +191,7 @@
       stationCode: props.embalse.stationCode,
       stationName: props.embalse.name,
     })
-    resetForm()
+    if (!wasEditing) resetForm()
   }
 </script>
 

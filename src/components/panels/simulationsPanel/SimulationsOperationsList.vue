@@ -1,5 +1,5 @@
 <template>
-  <v-card variant="outlined" class="mx-3 bg-surface">
+  <v-card variant="outlined" class="bg-surface">
     <v-card-item class="pb-1">
       <v-card-title class="text-body-1 font-weight-medium d-flex align-center gap-2">
         Operaciones
